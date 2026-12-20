@@ -501,19 +501,25 @@ export function createChat(ctx) {
     return same > 1 ? String(id).split('/').filter(Boolean).slice(-2).join('/') : s
   }
 
+  const CHANNEL_TABS = [
+    ['llm', '文本'],
+    ['image', '生图'],
+    ['video', '生视频'],
+    ['tts', '音频'],
+    ['edit', '剪辑'],
+  ]
+  const CHANNEL_LABEL = Object.fromEntries(CHANNEL_TABS)
+
   /**
-   * 选模型弹层（2026-12-20 晚改）：原生 <select> 在手机上是一长串单选圆点，
-   * 几十个模型根本没法翻；改成带搜索框的分组列表 —— 点通道名展开/收起，点模型直接切。
+   * 选模型弹层（2026-12-20 晚）：原生 <select> 在手机上是一长串单选圆点，几十个模型根本没法翻。
+   * 改成「通道 tab + 搜索框 + 分组列表」：五类通道（文本 / 生图 / 生视频 / 音频 / 剪辑）都在这里切。
    */
   function openModelPicker() {
-    const providers = Array.isArray(modelCatalog?.providers) ? modelCatalog.providers : []
-    if (!providers.length) return showModelHelp()
-    const activeId = String(modelCatalog?.active || state?.providerId || '')
-    const activeP = providers.find((p) => String(p?.id) === activeId)
-    const curModel = String(activeP?.model || '')
-    // 当前通道排最前，其余按原顺序
-    const sorted = [...providers].sort((a, b) => (String(a?.id) === activeId ? -1 : String(b?.id) === activeId ? 1 : 0))
-    const opened = new Set([activeId])
+    const channels = modelCatalog?.channels && typeof modelCatalog.channels === 'object' ? modelCatalog.channels : null
+    const llmProviders = Array.isArray(modelCatalog?.providers) ? modelCatalog.providers : []
+    if (!llmProviders.length && !channels) return showModelHelp()
+    let kind = 'llm'
+    const opened = new Set()
     const search = h('input', {
       class: 'mp-search',
       type: 'search',
@@ -523,9 +529,38 @@ export function createChat(ctx) {
       enterkeyhint: 'search',
     })
     const list = h('div', { class: 'mp-list' })
-    const sheet = U.openSheet({ title: '切换模型', content: h('div', { class: 'mp-wrap' }, search, list) })
+    const tabs = h('div', { class: 'mp-tabs' })
+    const sheet = U.openSheet({ title: '切换模型', content: h('div', { class: 'mp-wrap' }, tabs, search, list) })
 
-    const item = (p, m, showProvider) => {
+    const chOf = (k) => {
+      if (channels && channels[k]) return channels[k]
+      if (k === 'llm') return { kind: 'llm', label: '文本', active: String(modelCatalog?.active || ''), providers: llmProviders }
+      return { kind: k, label: CHANNEL_LABEL[k] || k, active: '', providers: [] }
+    }
+
+    const paintTabs = () => {
+      U.clear(tabs)
+      for (const [k, label] of CHANNEL_TABS) {
+        const ch = chOf(k)
+        const n = Array.isArray(ch?.providers) ? ch.providers.length : 0
+        tabs.appendChild(h('button', {
+          class: `mp-tab${kind === k ? ' on' : ''}`,
+          type: 'button',
+          onclick: () => {
+            if (kind === k) return
+            kind = k
+            search.value = ''
+            opened.clear()
+            paintTabs()
+            paint()
+          },
+        }, n ? `${label} ${n}` : label))
+      }
+    }
+
+    const item = (ch, p, m, showProvider) => {
+      const activeId = String(ch?.active || '')
+      const curModel = String((ch?.providers || []).find((x) => String(x?.id) === activeId)?.model || '')
       const on = String(p?.id) === activeId && m === curModel
       const sub = showProvider ? `${String(p?.label || p?.id)} · ${m}` : m
       return h('button', {
@@ -534,7 +569,7 @@ export function createChat(ctx) {
         onclick: () => {
           sheet.close()
           if (on) return
-          setModel(String(p?.id || ''), m)
+          setChannelModel(kind, String(p?.id || ''), m)
         },
       },
         h('span', { class: 'mp-item-main' },
@@ -546,10 +581,18 @@ export function createChat(ctx) {
     }
 
     const paint = () => {
+      const ch = chOf(kind)
+      const providers = Array.isArray(ch?.providers) ? ch.providers : []
+      const activeId = String(ch?.active || '')
+      const sorted = [...providers].sort((a, b) => (String(a?.id) === activeId ? -1 : String(b?.id) === activeId ? 1 : 0))
       const q = search.value.trim().toLowerCase()
       U.clear(list)
+      if (!providers.length) {
+        list.appendChild(h('div', { class: 'mp-empty', text: kind === 'edit' ? '还没有能看图的通道（剪辑通道用的是文本通道里带视觉模型的那几家）' : '这一类通道还没配置' }))
+        return
+      }
+      if (!opened.size) opened.add(activeId || String(providers[0]?.id || ''))
       if (q) {
-        // 搜索时平铺所有命中项，不折叠 —— 找的就是它
         let n = 0
         for (const p of sorted) {
           const pl = String(p?.label || p?.id || '').toLowerCase()
@@ -561,7 +604,7 @@ export function createChat(ctx) {
           for (const m of hits) {
             if (n >= 120) break
             n++
-            list.appendChild(item(p, m, true))
+            list.appendChild(item(ch, p, m, true))
           }
         }
         if (!n) list.appendChild(h('div', { class: 'mp-empty', text: `没有匹配「${search.value.trim()}」的模型` }))
@@ -589,11 +632,12 @@ export function createChat(ctx) {
         ))
         if (!open) continue
         if (!models.length) list.appendChild(h('div', { class: 'mp-empty small', text: '这个通道还没配模型' }))
-        for (const m of models) list.appendChild(item(p, m, false))
+        for (const m of models) list.appendChild(item(ch, p, m, false))
       }
     }
 
     search.addEventListener('input', paint)
+    paintTabs()
     paint()
   }
 
@@ -603,14 +647,19 @@ export function createChat(ctx) {
     U.toast(`换不了模型：${modelErr}`, 'warn', 5200)
   }
 
-  async function setModel(providerId, modelId) {
+  async function setChannelModel(kind, providerId, modelId) {
     try {
-      await rpc('remote:setModel', providerId, modelId)
-      U.toast('已换模型')
+      await rpc('remote:setChannelModel', kind, providerId, modelId)
+      U.toast(kind === 'llm' ? '已换文本模型' : `已换${CHANNEL_LABEL[kind] || kind}模型`)
       await loadAll(true)
     } catch (e) {
       U.toast(e?.message || '换模型失败', 'error')
     }
+  }
+
+  /** 兼容旧调用：只切文本模型。 */
+  async function setModel(providerId, modelId) {
+    return setChannelModel('llm', providerId, modelId)
   }
 
   function paintHead() {

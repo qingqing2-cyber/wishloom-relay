@@ -1,29 +1,44 @@
 /**
- * 西柚手机端 · 短剧页（2026-12-20，M2）
+ * 许愿台手机端 · 短剧页（2026-12-20 重做：资产补全 + 排版）
  *
  *   短剧项目列表（project:list + project:cover）
- *     └ 一个项目 → 章节 / 镜头（分镜）/ 角色
- *         章节列表 → 某章镜头卡片（图 / 视频 / 音频预览 + 画面中文 + 台词）
- *         镜头编辑：name / visualZh / 景别 / 运镜 / 时长 / 台词 → flow:patchScript + flow:patchLines
- *         角色编辑：flow:patchCharacter
- *         生成类动作（出图 / 出视频 / 配音 / 重写）走「让 Agent 做」→ 对话页发指令，在电脑上执行
+ *     └ 项目页：概览 | 分镜 | 角色 | 图片 | 视频 | 成片 | 建议
+ *         概览：画幅/时长/风格 + 完成度进度（剧本/台词/图/视频/配音）+ 简介 + 大纲
+ *         分镜：章节列表 → 章节内镜头卡（图/视频/高清/尾帧/音频/字幕/画面/台词）
+ *         角色：角色卡（头像/展示图/身份/性格）+ 编辑
+ *         图片：全部有图镜头的网格 → 点开大图
+ *         视频：全部有视频的镜头（可直接播）
+ *         成片：films 成片列表（可直接播）
+ *         建议：editPlans 剪辑建议
+ *   生成类动作（出图 / 出视频 / 配音 / 重写）走「让 Agent 做」→ 对话页发指令，在电脑上执行
  */
 import { rpc } from './api.js'
 import * as U from './ui.js'
 
 const { h } = U
 
+const TABS = [
+  ['overview', '概览'],
+  ['shots', '分镜'],
+  ['chars', '角色'],
+  ['images', '图片'],
+  ['videos', '视频'],
+  ['films', '成片'],
+  ['plans', '建议'],
+]
+
 export function createDrama(ctx) {
   const { S } = ctx
   let rootEl = null
-  /** list → project（tab=shots|chars）→ shots（chapterId） */
-  const nav = { level: 'list', projectId: '', tab: 'shots', chapterId: '' }
+  /** list → project（tab=overview|shots|chars|images|videos|films|plans）→ shots（chapterId） */
+  const nav = { level: 'list', projectId: '', tab: 'overview', chapterId: '' }
   let projects = null
   let projectsErr = ''
   let loading = ''
   let project = null
   let projectErr = ''
   let coverMap = {}
+  let expandedOutline = false
 
   const btn = (text, cls, fn) => h('button', { class: `btn mini ${cls || ''}`, type: 'button', onclick: fn }, text)
 
@@ -41,6 +56,71 @@ export function createDrama(ctx) {
     if (nav.level === 'list') return paintList(root)
     if (nav.level === 'project') return paintProject(root)
     return paintShots(root)
+  }
+
+  // ────────────────────────────────────────────── 小工具
+
+  /** 媒体字段可能是字符串 / {versions,current} / 布尔；统一取出当前文件。 */
+  function fileOf(v) {
+    if (!v) return ''
+    if (typeof v === 'string') return v
+    if (typeof v === 'object') return U.currentFile(v)
+    return ''
+  }
+
+  function statsOf(p) {
+    const shots = Array.isArray(p.shots) ? p.shots : []
+    const chars = Array.isArray(p.characters) ? p.characters : []
+    const chapters = Array.isArray(p.chapters) ? p.chapters : []
+    const n = (fn) => shots.filter(fn).length
+    return {
+      chapters: chapters.length,
+      shots: shots.length,
+      chars: chars.length,
+      script: n((s) => s.visualZh || s.visualEn),
+      lines: n((s) => (Array.isArray(s.lines) && s.lines.length) || s.scriptLinesText),
+      image: n((s) => Boolean(fileOf(s.image))),
+      video: n((s) => Boolean(fileOf(s.video))),
+      audio: n((s) => Boolean(fileOf(s.audio))),
+      films: Array.isArray(p.films) ? p.films.length : 0,
+      plans: Array.isArray(p.editPlans) ? p.editPlans.length : 0,
+    }
+  }
+
+  function bar(label, done, total) {
+    const pct = total ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0
+    return h('div', { class: 'pg-row' },
+      h('div', { class: 'pg-head' }, h('span', { text: label }), h('span', { class: 'pg-num', text: `${done}/${total}` })),
+      h('div', { class: 'pg-track' }, h('div', { class: `pg-fill${pct >= 100 ? ' full' : ''}`, style: { width: `${pct}%` } })),
+    )
+  }
+
+  function outlineText(o) {
+    if (!o) return ''
+    if (typeof o === 'string') return o.trim()
+    if (Array.isArray(o)) {
+      return o.map((x) => (typeof x === 'string' ? x : x?.text || x?.summary || x?.name || '')).filter(Boolean).join('\n').trim()
+    }
+    if (typeof o === 'object') {
+      const parts = []
+      for (const [k, v] of Object.entries(o)) {
+        if (v == null || v === '') continue
+        if (typeof v === 'string') parts.push(`${k}：${v}`)
+        else if (Array.isArray(v)) parts.push(`${k}：${v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' / ')}`)
+        else parts.push(`${k}：${JSON.stringify(v)}`)
+      }
+      return parts.join('\n').slice(0, 4000)
+    }
+    return ''
+  }
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0))
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  }
+
+  function emptyState(body, title, sub) {
+    body.appendChild(h('div', { class: 'empty' }, h('div', { text: title }), sub ? h('div', { class: 'hint', text: sub }) : null))
   }
 
   // ────────────────────────────────────────────── 项目列表
@@ -118,10 +198,11 @@ export function createDrama(ctx) {
   function openProject(p) {
     nav.level = 'project'
     nav.projectId = p.id
-    nav.tab = 'shots'
+    nav.tab = 'overview'
     nav.chapterId = ''
     project = null
     projectErr = ''
+    expandedOutline = false
     paint()
     loadProject()
   }
@@ -143,7 +224,7 @@ export function createDrama(ctx) {
     if (rootEl && nav.level !== 'list') paint()
   }
 
-  // ────────────────────────────────────────────── 项目内
+  // ────────────────────────────────────────────── 项目页
 
   function paintProject(root) {
     const title = project?.title || (projects || []).find((p) => p.id === nav.projectId)?.title || nav.projectId
@@ -163,22 +244,80 @@ export function createDrama(ctx) {
       root.appendChild(h('div', { class: 'empty', text: '正在读项目…' }))
       return
     }
+    const st = statsOf(project)
     const tabs = h('div', { class: 'seg-tabs' })
-    for (const [key, label] of [['shots', '章节 / 分镜'], ['chars', '角色']]) {
+    for (const [key, label] of TABS) {
+      const badge = key === 'films' && st.films ? ` ${st.films}` : key === 'plans' && st.plans ? ` ${st.plans}` : ''
       tabs.appendChild(h('button', {
         class: `seg-tab${nav.tab === key ? ' on' : ''}`, type: 'button',
-        onclick: () => {
-          nav.tab = key
-          paint()
-        },
-      }, label))
+        onclick: () => { nav.tab = key; paint() },
+      }, label + badge))
     }
     root.appendChild(tabs)
     const body = h('div', { class: 'page-body' })
     root.appendChild(body)
-    if (nav.tab === 'shots') paintChapters(body)
-    else paintChars(body)
+    if (nav.tab === 'overview') paintOverview(body)
+    else if (nav.tab === 'shots') paintChapters(body)
+    else if (nav.tab === 'chars') paintChars(body)
+    else if (nav.tab === 'images') paintImages(body)
+    else if (nav.tab === 'videos') paintVideos(body)
+    else if (nav.tab === 'films') paintFilms(body)
+    else paintPlans(body)
   }
+
+  // ────────────────────────────────────────────── 概览
+
+  function paintOverview(body) {
+    const p = project
+    const st = statsOf(p)
+
+    const info = h('div', { class: 'card ov-card' })
+    const meta = [p.aspectRatio, p.duration ? `${p.duration} 秒` : '', p.width && p.height ? `${p.width}×${p.height}` : '', p.style || ''].filter(Boolean)
+    if (meta.length) info.appendChild(h('div', { class: 'ov-meta', text: meta.join(' · ') }))
+    const stats = h('div', { class: 'ov-stats' })
+    for (const [label, val] of [['章节', st.chapters], ['镜头', st.shots], ['角色', st.chars], ['图片', st.image], ['视频', st.video], ['成片', st.films]]) {
+      stats.appendChild(h('div', { class: 'ov-stat' }, h('b', { text: String(val) }), h('span', { text: label })))
+    }
+    info.appendChild(stats)
+    body.appendChild(info)
+
+    const brief = String(p.novelSummary || p.idea || '').trim()
+    if (brief) {
+      body.appendChild(h('div', { class: 'card ov-block' },
+        h('div', { class: 'ov-block-title', text: '故事简介' }),
+        h('div', { class: 'ov-text', text: brief.length > 260 ? `${brief.slice(0, 260)}…` : brief }),
+      ))
+    }
+
+    const pg = h('div', { class: 'card ov-block' })
+    pg.appendChild(h('div', { class: 'ov-block-title', text: '完成度' }))
+    pg.appendChild(bar('剧本 · 画面描述', st.script, st.shots))
+    pg.appendChild(bar('台词', st.lines, st.shots))
+    pg.appendChild(bar('图片', st.image, st.shots))
+    pg.appendChild(bar('视频', st.video, st.shots))
+    pg.appendChild(bar('配音', st.audio, st.shots))
+    body.appendChild(pg)
+
+    const outline = outlineText(p.outline)
+    if (outline) {
+      const long = outline.length > 320 && !expandedOutline
+      body.appendChild(h('div', { class: 'card ov-block' },
+        h('div', { class: 'ov-block-title', text: '大纲' }),
+        h('div', { class: 'ov-text', text: long ? `${outline.slice(0, 320)}…` : outline }),
+        outline.length > 320
+          ? h('button', { class: 'btn mini ghost', type: 'button', onclick: () => { expandedOutline = !expandedOutline; paint() } }, expandedOutline ? '收起' : '展开全部')
+          : null,
+      ))
+    }
+
+    const acts = h('div', { class: 'ov-acts' })
+    acts.appendChild(btn('让 Agent 看进度', 'ghost', () => ctx.gotoChat(p.id, '看一下这个短剧项目现在的进度，接下来该做什么？先告诉我，再动手。')))
+    acts.appendChild(btn('让 Agent 拆分镜', 'ghost', () => ctx.gotoChat(p.id, '给这个项目还没拆分镜的章节拆分镜。')))
+    acts.appendChild(btn('让 Agent 配音', 'ghost', () => ctx.gotoChat(p.id, '给还没配音的镜头配音。')))
+    body.appendChild(acts)
+  }
+
+  // ────────────────────────────────────────────── 分镜（章节 → 镜头）
 
   function chaptersOf(p) {
     const chapters = Array.isArray(p.chapters) ? p.chapters : []
@@ -198,24 +337,31 @@ export function createDrama(ctx) {
 
   function paintChapters(body) {
     const p = project
+    const st = statsOf(p)
     const groups = chaptersOf(p)
     const brief = h('div', { class: 'row-between' })
-    brief.appendChild(h('span', { class: 'hint', text: `共 ${(p.chapters || []).length} 章 · ${(p.shots || []).length} 镜 · ${(p.characters || []).length} 个角色` }))
+    brief.appendChild(h('span', { class: 'hint', text: `共 ${st.chapters} 章 · ${st.shots} 镜 · ${st.chars} 个角色` }))
     brief.appendChild(btn('让 Agent 处理', 'ghost', () => ctx.gotoChat(p.id, '看一下这个短剧项目现在的进度，接下来该做什么？先告诉我，再动手。')))
     body.appendChild(brief)
     if (!groups.length) {
-      body.appendChild(h('div', { class: 'empty' }, h('div', { text: '还没有章节和分镜' }), h('div', { class: 'hint', text: '可以让 Agent 从小说原文拆章、拆镜。' })))
+      emptyState(body, '还没有章节和分镜', '可以让 Agent 从小说原文拆章、拆镜。')
       return
     }
     const list = h('div', { class: 'list' })
     for (const g of groups) {
-      const firstShot = g.shots.find((s) => U.currentFile(s.image))
-      const thumb = firstShot ? U.mediaEl(p.id, U.currentFile(firstShot.image), { class: 'chap-thumb', alt: '' }) : null
+      const imgN = g.shots.filter((s) => fileOf(s.image)).length
+      const vidN = g.shots.filter((s) => fileOf(s.video)).length
+      const firstShot = g.shots.find((s) => fileOf(s.image))
+      const thumb = firstShot ? U.mediaEl(p.id, fileOf(firstShot.image), { class: 'chap-thumb', alt: '' }) : null
+      const bits = [`${g.shots.length} 镜`]
+      if (imgN) bits.push(`图 ${imgN}`)
+      if (vidN) bits.push(`视频 ${vidN}`)
+      if (g.summary) bits.push(String(g.summary).slice(0, 20))
       list.appendChild(h('button', { class: 'list-row chap-row', type: 'button', onclick: () => openChapterShots(g) },
         thumb,
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title', text: g.name }),
-          h('span', { class: 'hint', text: `${g.shots.length} 镜${g.summary ? ` · ${String(g.summary).slice(0, 28)}` : ''}` }),
+          h('span', { class: 'hint', text: bits.join(' · ') }),
         ),
         h('span', { class: 'list-arrow', text: '›' }),
       ))
@@ -231,20 +377,24 @@ export function createDrama(ctx) {
     paint()
   }
 
+  // ────────────────────────────────────────────── 角色
+
   function paintChars(body) {
     const p = project
     const chars = Array.isArray(p.characters) ? p.characters : []
     if (!chars.length) {
-      body.appendChild(h('div', { class: 'empty' }, h('div', { text: '还没有角色' }), h('div', { class: 'hint', text: '可以让 Agent 从原文里提取角色。' })))
+      emptyState(body, '还没有角色', '可以让 Agent 从原文里提取角色。')
       return
     }
     for (const c of chars) {
-      const rel = U.currentFile(c.image)
+      const rel = fileOf(c.views?.full) || fileOf(c.image)
+      const showcase = fileOf(c.views?.showcase)
       const card = h('div', { class: 'card char-card' })
       if (rel) card.appendChild(U.mediaEl(p.id, rel, { class: 'char-thumb', alt: c.name || '' }))
       card.appendChild(h('div', { class: 'char-main' },
         h('div', { class: 'char-name' }, c.name || c.id, c.role ? h('span', { class: 'tag' }, c.role) : null),
         h('div', { class: 'hint', text: [c.identity, c.personality, c.goal].filter(Boolean).join(' · ').slice(0, 80) || '（还没写描述）' }),
+        c.look ? h('div', { class: 'hint dim', text: String(c.look).slice(0, 70) }) : null,
         h('div', { class: 'char-acts' },
           btn('编辑', 'ghost', () => editCharacter(c)),
           btn('让 Agent 改', 'ghost', () => ctx.gotoChat(p.id, `帮我完善角色「${c.name || c.id}」（${c.id}）的设定：身份、外形、性格、目标。`)),
@@ -252,8 +402,124 @@ export function createDrama(ctx) {
         ),
       ))
       body.appendChild(card)
+      if (showcase) {
+        const sc = U.mediaEl(p.id, showcase, { class: 'char-showcase', alt: `${c.name || ''} 展示图` })
+        sc.addEventListener('click', () => openLightbox(p.id, showcase))
+        body.appendChild(sc)
+      }
     }
     U.fillMedia(body)
+  }
+
+  // ────────────────────────────────────────────── 图片 / 视频 / 成片 / 建议
+
+  function paintImages(body) {
+    const p = project
+    const list = (p.shots || []).filter((s) => fileOf(s.image))
+    if (!list.length) {
+      emptyState(body, '还没有镜头图片', '让 Agent 给镜头出图，出完会出现在这里。')
+      return
+    }
+    const grid = h('div', { class: 'img-grid' })
+    for (const s of list) {
+      const rel = fileOf(s.image)
+      grid.appendChild(h('button', { class: 'img-cell', type: 'button', onclick: () => openLightbox(p.id, rel) },
+        U.mediaEl(p.id, rel, { class: 'img-cell-img', alt: s.name || s.id }),
+        h('span', { class: 'img-cell-id', text: s.id }),
+      ))
+    }
+    body.appendChild(grid)
+    U.fillMedia(grid)
+  }
+
+  function paintVideos(body) {
+    const p = project
+    const list = (p.shots || []).filter((s) => fileOf(s.video))
+    if (!list.length) {
+      emptyState(body, '还没有镜头视频', '让 Agent 给镜头出视频，出完会出现在这里。')
+      return
+    }
+    for (const s of list) {
+      const card = h('div', { class: 'card shot-card' })
+      card.appendChild(h('div', { class: 'shot-head' },
+        h('span', { class: 'shot-id', text: s.id }),
+        h('span', { class: 'shot-name', text: s.name || '' }),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'hint', text: s.duration ? `${s.duration}s` : '' }),
+      ))
+      card.appendChild(U.mediaEl(p.id, fileOf(s.video), { class: 'shot-video' }))
+      const hq = fileOf(s.videoHq)
+      if (hq && hq !== fileOf(s.video)) {
+        card.appendChild(h('div', { class: 'hint dim', text: '高清版' }))
+        card.appendChild(U.mediaEl(p.id, hq, { class: 'shot-video' }))
+      }
+      body.appendChild(card)
+    }
+    U.fillMedia(body)
+  }
+
+  function paintFilms(body) {
+    const p = project
+    const films = Array.isArray(p.films) ? p.films : []
+    if (!films.length) {
+      emptyState(body, '还没有成片', '在电脑上跑完剪辑后，成片会出现在这里。')
+      return
+    }
+    for (const f of [...films].reverse()) {
+      const rel = typeof f.file === 'string' ? f.file : ''
+      const chName = (p.chapters || []).find((c) => c.id === f.chapterId)?.name || f.chapterId || '成片'
+      const card = h('div', { class: 'card shot-card' })
+      card.appendChild(h('div', { class: 'shot-head' },
+        h('span', { class: 'shot-id', text: f.chapterId || '' }),
+        h('span', { class: 'shot-name', text: chName }),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'hint', text: [f.seconds ? fmtDur(f.seconds) : '', f.shots ? `${f.shots} 镜` : '', String(f.at || '').slice(0, 10)].filter(Boolean).join(' · ') }),
+      ))
+      if (rel) card.appendChild(U.mediaEl(p.id, rel, { class: 'shot-video' }))
+      body.appendChild(card)
+    }
+    U.fillMedia(body)
+  }
+
+  function keepLabel(k) {
+    if (k === 'cut') return '删'
+    if (k === 'trim') return '缩短'
+    return '全留'
+  }
+
+  function paintPlans(body) {
+    const p = project
+    const plans = Array.isArray(p.editPlans) ? p.editPlans : []
+    if (!plans.length) {
+      emptyState(body, '还没有剪辑建议', '在电脑上跑一遍剪辑通道，建议会出现在这里。')
+      return
+    }
+    for (const pl of [...plans].reverse()) {
+      const ch = (p.chapters || []).find((c) => c.id === pl.chapterId)
+      const decs = Array.isArray(pl.decisions) ? pl.decisions : []
+      const card = h('div', { class: 'card shot-card' })
+      card.appendChild(h('div', { class: 'shot-head' },
+        h('span', { class: 'shot-id', text: pl.chapterId || '' }),
+        h('span', { class: 'shot-name', text: ch?.name || '' }),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'hint', text: String(pl.at || '').replace('T', ' ').slice(0, 16) }),
+      ))
+      card.appendChild(h('div', { class: 'hint', text: `建议 ${decs.length} 条${pl.targetSeconds ? ` · 目标 ${pl.targetSeconds}s` : ''}` }))
+      if (pl.summary) card.appendChild(h('div', { class: 'shot-visual', text: String(pl.summary).slice(0, 300) }))
+      if (decs.length) {
+        const box = h('div', { class: 'plan-decs' })
+        for (const d of decs.slice(0, 8)) {
+          box.appendChild(h('div', { class: 'plan-dec' },
+            h('b', { text: d.id || '' }),
+            h('span', { class: `tag ${d.keep === 'cut' ? 'bad' : d.keep === 'trim' ? 'warn' : ''}`, text: keepLabel(d.keep) }),
+            h('span', { class: 'plan-dec-t', text: `${d.seconds ? `${d.seconds}s ` : ''}${String(d.reason || '').slice(0, 46)}` }),
+          ))
+        }
+        if (decs.length > 8) box.appendChild(h('div', { class: 'hint', text: `…还有 ${decs.length - 8} 条` }))
+        card.appendChild(box)
+      }
+      body.appendChild(card)
+    }
   }
 
   // ────────────────────────────────────────────── 某章的镜头
@@ -274,6 +540,7 @@ export function createDrama(ctx) {
     if (chap && nav.level === 'shots') {
       const tools = h('div', { class: 'chapter-tools' })
       tools.appendChild(btn('改本章信息', 'ghost', () => editChapterInfo(chap)))
+      if (chap.source) tools.appendChild(btn('读原文', 'ghost', () => openChapterSource(chap)))
       tools.appendChild(btn('让 Agent 拆分镜', 'ghost', () => ctx.gotoChat(p.id, `给「${chap.name || chap.id}」（${chap.id}）拆分镜：按这一章原文出镜头卡，别动其他章已经做好的。`)))
       root.appendChild(tools)
     }
@@ -281,13 +548,15 @@ export function createDrama(ctx) {
     const body = h('div', { class: 'page-body' })
     root.appendChild(body)
     if (!g.shots.length) {
-      body.appendChild(h('div', { class: 'empty' }, h('div', { text: '这一章还没有镜头' }), h('div', { class: 'hint', text: '可以让 Agent 给这一章拆分镜。' })))
+      emptyState(body, '这一章还没有镜头', '可以让 Agent 给这一章拆分镜。')
       return
     }
     for (const s of g.shots) {
-      const img = U.currentFile(s.image)
-      const vid = U.currentFile(s.video)
-      const aud = U.currentFile(s.audio)
+      const img = fileOf(s.image)
+      const vid = fileOf(s.video)
+      const aud = fileOf(s.audio)
+      const hq = fileOf(s.videoHq)
+      const tail = fileOf(s.lastFrame)
       const card = h('div', { class: 'card shot-card' })
       const head = h('div', { class: 'shot-head' },
         h('span', { class: 'shot-id', text: s.id }),
@@ -302,7 +571,16 @@ export function createDrama(ctx) {
         card.appendChild(im)
       }
       if (vid) card.appendChild(U.mediaEl(p.id, vid, { class: 'shot-video' }))
+      if (hq && hq !== vid) {
+        card.appendChild(h('div', { class: 'hint dim', text: '高清版' }))
+        card.appendChild(U.mediaEl(p.id, hq, { class: 'shot-video' }))
+      }
+      if (tail && tail !== img) {
+        card.appendChild(h('div', { class: 'hint dim', text: '尾帧' }))
+        card.appendChild(U.mediaEl(p.id, tail, { class: 'shot-tail' }))
+      }
       if (aud) card.appendChild(U.mediaEl(p.id, aud, { class: 'shot-audio' }))
+      if (s.subtitle) card.appendChild(h('div', { class: 'shot-sub' }, h('b', { text: '字幕' }), String(s.subtitle).slice(0, 120)))
       if (s.visualZh) card.appendChild(h('div', { class: 'shot-visual' }, U.richText(s.visualZh)))
       const lines = Array.isArray(s.lines) && s.lines.length ? s.lines : null
       if (lines) {
@@ -324,6 +602,16 @@ export function createDrama(ctx) {
       body.appendChild(card)
     }
     U.fillMedia(body)
+  }
+
+  function openChapterSource(chap) {
+    const src = String(chap.source || '')
+    const sh = U.openSheet({
+      title: `原文 · ${chap.name || chap.id}`,
+      full: true,
+      content: h('div', { class: 'src-view' }, h('div', { class: 'hint dim', text: `${src.replace(/\s/g, '').length} 字` }), h('div', { class: 'src-text', text: src })),
+    })
+    void sh
   }
 
   function editChapterInfo(chap) {
@@ -534,6 +822,7 @@ export function createDrama(ctx) {
     nav.projectId = ''
     projects = null
     project = null
+    expandedOutline = false
   }
 
   return { mount, unmount, reset }

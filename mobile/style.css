@@ -642,3 +642,64 @@ body.scanning { overflow: hidden; }
 .mp-empty.small { padding: 8px; font-size: 12px; }
 /* 顶部模型按钮：看起来就是能点的 */
 .chat-model.as-btn.pick { color: var(--fg); border-color: var(--line-2); background: var(--card); }
+
+/* ══════════════════════════════════════════════════════════
+   短剧页重做（2026-12-20 晚）：概览卡 + 完成度 + 图片网格 + 建议
+   ══════════════════════════════════════════════════════════ */
+.drama-strip { display: flex; gap: 6px; padding: 8px 12px 2px; }
+.drama-strip-item {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px;
+  padding: 7px 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card);
+  color: var(--fg-2); font-family: inherit;
+}
+.drama-strip-item b { font-size: 16px; line-height: 1.2; color: var(--fg); }
+.drama-strip-item span { font-size: 11px; color: var(--fg-3); }
+.drama-strip-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.drama-strip-item.on b { color: var(--accent); }
+
+.ov-card { display: flex; flex-direction: column; gap: 6px; }
+.ov-title { font-size: 16px; font-weight: 600; }
+.ov-meta { font-size: 12px; color: var(--fg-3); }
+.ov-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 6px; }
+.ov-stat { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.ov-stat b { font-size: 15px; }
+.ov-stat span { font-size: 10.5px; color: var(--fg-3); }
+.ov-block { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.ov-block-title { font-size: 13px; font-weight: 600; color: var(--fg-2); }
+.ov-text { font-size: 13.5px; line-height: 1.7; color: var(--fg-2); white-space: pre-wrap; word-break: break-word; }
+.ov-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+.pg-row { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.pg-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--fg-2); }
+.pg-num { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.pg-track { height: 6px; border-radius: 999px; background: var(--card-2); overflow: hidden; }
+.pg-fill { height: 100%; border-radius: 999px; background: var(--accent); opacity: .75; }
+.pg-fill.full { opacity: 1; }
+
+.img-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.img-cell { position: relative; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--card-2); aspect-ratio: 3 / 4; }
+.img-cell-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.img-cell-id { position: absolute; left: 6px; bottom: 6px; font-size: 10px; padding: 1px 5px; border-radius: 6px; background: rgba(0, 0, 0, .55); color: #fff; }
+
+.plan-decs { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.plan-dec { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.plan-dec b { color: var(--fg-2); font-weight: 600; flex: none; }
+.plan-dec-t { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+
+.shot-sub { font-size: 12.5px; color: var(--fg-2); background: var(--card-2); border-radius: 8px; padding: 6px 9px; }
+.shot-sub b { color: var(--fg-3); font-weight: 500; margin-right: 6px; font-size: 11px; }
+.shot-tail { width: 40%; border-radius: 10px; display: block; }
+.char-showcase { width: 100%; border-radius: 12px; margin-top: 6px; display: block; }
+
+.src-view { display: flex; flex-direction: column; gap: 8px; }
+.src-text { font-size: 14.5px; line-height: 1.9; white-space: pre-wrap; word-break: break-word; color: var(--fg); }
+
+/* 模型弹层：通道 tab（文本 / 生图 / 生视频 / 音频 / 剪辑） */
+.mp-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+.mp-tabs::-webkit-scrollbar { display: none; }
+.mp-tab {
+  flex: none; height: 32px; padding: 0 13px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: var(--card); color: var(--fg-2);
+  font-family: inherit; font-size: 13px; white-space: nowrap; line-height: 1;
+}
+.mp-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
