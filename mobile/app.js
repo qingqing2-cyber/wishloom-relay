@@ -427,7 +427,14 @@ async function main() {
   // 可安装 PWA / 断网壳子：只在 http(s) 且浏览器支持时注册（局域网 http 非安全上下文会被浏览器拒绝，忽略即可）
   try {
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {})
+      navigator.serviceWorker.register('/sw.js').then((reg) => {
+        // iOS 上 SW 更新常常拖到下次冷启动；打开页面就主动查一次，避免旧 CSS/JS 造成「两个 logo / 按钮没反应」
+        try {
+          reg.update?.()
+        } catch {
+          /* 忽略 */
+        }
+      }).catch(() => {})
     }
   } catch {
     /* 忽略 */

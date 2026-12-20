@@ -29,6 +29,7 @@ export function createChat(ctx) {
   let state = null // flow:agentState 的结果
   let todo = []
   let team = null
+  let modelCatalog = null // remote:models 的结果：{ active, providers:[{id,label,model,models}] }
   /** 专家团队卡展开状态：默认收起（和电脑端一致），点标题栏切换并记住 */
   const TEAM_OPEN_KEY = 'xyt.mobile.teamOpen'
   let teamOpen = (() => {
@@ -70,16 +71,18 @@ export function createChat(ctx) {
     const seq = ++loadSeq
     if (!soft && !state) paintFeed()
     try {
-      const [st, td, tm] = await Promise.all([
+      const [st, td, tm, mc] = await Promise.all([
         rpc('flow:agentState', id),
         rpc('cap:call', 'tool-todo', 'read', id).catch(() => null),
         rpc('expert:team', id).catch(() => null),
+        rpc('remote:models').catch(() => null),
       ])
       if (seq !== loadSeq || disposed) return
       if (id !== pid()) return
       state = st
       todo = Array.isArray(td) ? td : Array.isArray(td?.todo) ? td.todo : []
       team = tm && typeof tm === 'object' ? tm : null
+      modelCatalog = mc && typeof mc === 'object' ? mc : null
       if (!isBusy()) {
         live.status = state.pending ? 'wait' : 'idle'
         if (!state.pending) live.text = ''
@@ -461,8 +464,52 @@ export function createChat(ctx) {
     return sel
   }
 
+  /** 模型下拉：按通道分组，选完写回电脑配置（只改 llm.active / model）。 */
+  function modelSelect() {
+    const sel = h('select', { class: 'model-sel', 'aria-label': '选择模型' })
+    const providers = Array.isArray(modelCatalog?.providers) ? modelCatalog.providers : []
+    if (!providers.length) {
+      sel.appendChild(h('option', { value: '' }, state?.modelLabel || '当前模型'))
+      sel.disabled = true
+      return sel
+    }
+    const active = String(modelCatalog?.active || state?.providerId || '')
+    for (const p of providers) {
+      const pid = String(p?.id || '')
+      const og = h('optgroup', { label: String(p?.label || pid) })
+      const list = Array.isArray(p?.models) ? p.models : p?.model ? [p.model] : []
+      for (const m of list) {
+        const id = String(m)
+        og.appendChild(h('option', { value: `${pid}\u0000${id}` }, id === p.model ? `${id} · 当前` : id))
+      }
+      if (og.childNodes.length) sel.appendChild(og)
+    }
+    const curP = providers.find((p) => String(p?.id) === active) || providers[0]
+    const val = `${String(curP?.id || '')}\u0000${String(curP?.model || '')}`
+    if ([...sel.options].some((o) => o.value === val)) sel.value = val
+    sel.addEventListener('change', () => {
+      const [pid, mid] = String(sel.value).split('\u0000')
+      if (!pid || !mid) return
+      setModel(pid, mid)
+    })
+    els.modelSel = sel
+    return sel
+  }
+
+  async function setModel(providerId, modelId) {
+    try {
+      await rpc('remote:setModel', providerId, modelId)
+      U.toast('已换模型')
+      await loadAll(true)
+    } catch (e) {
+      U.toast(e?.message || '换模型失败', 'error')
+    }
+  }
+
   function paintHead() {
     if (!els.head) return
+    // 用户正在点下拉（尤其 iOS）：别在 2.5 秒刷新时把展开的列表换掉
+    if (els.head.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return
     U.clear(els.head)
     if (!pid()) {
       els.head.hidden = true
@@ -475,7 +522,7 @@ export function createChat(ctx) {
       h('span', { class: `dot ${dotCls}` }),
       h('span', { class: 'chat-status-text', 'data-role': 'status' }, statusText()),
       h('span', { class: 'spacer' }),
-      h('span', { class: 'chat-model', text: state?.modelLabel || '' }),
+      modelCatalog ? modelSelect() : h('span', { class: 'chat-model', text: state?.modelLabel || '' }),
     )
     els.head.appendChild(row1)
     const row2 = h('div', { class: 'chat-ctl-row' })
