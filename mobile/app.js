@@ -160,7 +160,7 @@ function showPair(reason = '') {
   })
   pv.append(
     U.h('div', { class: 'pair-card' },
-      U.h('div', { class: 'pair-logo' }, '许'),
+      U.h('div', { class: 'pair-logo' }, U.h('img', { src: '/logo/mark-52.png', srcset: '/logo/mark-104.png 2x', width: '56', height: '56', alt: '', 'aria-hidden': 'true', draggable: 'false' })),
       U.h('div', { class: 'pair-title' }, '许愿台 · 手机端'),
       U.h('div', { class: 'hint' }, '在电脑上打开「设置 → 手机连接」，点「生成配对码」，用手机扫二维码（或把下面的配对码填进来）。'),
       codeInput,

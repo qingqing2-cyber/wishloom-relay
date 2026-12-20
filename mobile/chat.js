@@ -29,6 +29,15 @@ export function createChat(ctx) {
   let state = null // flow:agentState 的结果
   let todo = []
   let team = null
+  /** 专家团队卡展开状态：默认收起（和电脑端一致），点标题栏切换并记住 */
+  const TEAM_OPEN_KEY = 'xyt.mobile.teamOpen'
+  let teamOpen = (() => {
+    try {
+      return localStorage.getItem(TEAM_OPEN_KEY) === '1'
+    } catch {
+      return false
+    }
+  })()
   let member = null // { loading, data, error, id }
   let draft = ''
   /** 待发送的图片：[{ name, mimeType, dataBase64, previewUrl, sizeBytes }]（手机相册/拍照压缩后） */
@@ -528,23 +537,41 @@ export function createChat(ctx) {
       els.panel.appendChild(card)
     } else if (team && team.active && Array.isArray(team.members) && team.members.length) {
       const card = h('div', { class: 'card' })
-      card.appendChild(h('div', { class: 'card-head' },
+      const running = team.members.filter((m) => m.status === 'running').length
+      // 可折叠：点标题栏收起 / 展开，记住上次的选择（默认收起，和电脑端一致）
+      card.appendChild(h('button', {
+        class: `card-head team-head${teamOpen ? ' open' : ''}`,
+        type: 'button',
+        'aria-expanded': teamOpen ? 'true' : 'false',
+        onclick: () => {
+          teamOpen = !teamOpen
+          try {
+            localStorage.setItem(TEAM_OPEN_KEY, teamOpen ? '1' : '0')
+          } catch {
+            /* 忽略 */
+          }
+          paintPanel()
+        },
+      },
+        h('span', { class: `team-chevron${teamOpen ? ' open' : ''}`, 'aria-hidden': 'true' }, '▸'),
         h('span', { class: 'card-title', text: `专家团队 · ${team.active.name || ''}` }),
         h('span', { class: 'spacer' }),
-        h('span', { class: 'hint', text: `${team.members.filter((m) => m.status === 'running').length} 人在干活` }),
+        h('span', { class: 'hint', text: `${running} 人在干活` }),
       ))
-      const list = h('div', { class: 'team-list' })
-      for (const m of team.members) {
-        const st = String(m.status || 'idle')
-        const row = h('button', { class: `team-row ${st}`, type: 'button', onclick: () => openMember(m) },
-          h('span', { class: `dot ${st === 'running' ? 'busy' : st === 'done' ? 'ok' : st === 'blocked' ? 'bad' : 'idle'}` }),
-          h('span', { class: 'team-name', text: m.name || m.id }),
-          h('span', { class: 'team-meta', text: [m.profession, m.lastActivity || m.summary || m.task].filter(Boolean).join(' · ').slice(0, 40) }),
-          h('span', { class: 'tag' }, statusTag(st)),
-        )
-        list.appendChild(row)
+      if (teamOpen) {
+        const list = h('div', { class: 'team-list' })
+        for (const m of team.members) {
+          const st = String(m.status || 'idle')
+          const row = h('button', { class: `team-row ${st}`, type: 'button', onclick: () => openMember(m) },
+            h('span', { class: `dot ${st === 'running' ? 'busy' : st === 'done' ? 'ok' : st === 'blocked' ? 'bad' : 'idle'}` }),
+            h('span', { class: 'team-name', text: m.name || m.id }),
+            h('span', { class: 'team-meta', text: [m.profession, m.lastActivity || m.summary || m.task].filter(Boolean).join(' · ').slice(0, 40) }),
+            h('span', { class: 'tag' }, statusTag(st)),
+          )
+          list.appendChild(row)
+        }
+        card.appendChild(list)
       }
-      card.appendChild(list)
       els.panel.appendChild(card)
     }
 
