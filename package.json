@@ -1,14 +1,16 @@
 {
   "name": "wishloom-relay",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "许愿台 · 手机连接云中继：零依赖 Node 服务，按 hostId 转发端到端加密帧，并托管手机端页面",
+  "description": "许愿台 · 手机连接云中继 + 账号服务（单端口合并入口：/relay 中继、/auth 账号、/ 手机端 PWA）",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   },
   "scripts": {
-    "start": "node server/relay.js",
-    "check": "node --check server/relay.js && node scripts/self-check.mjs"
+    "start": "node server/gateway.js",
+    "start:relay-only": "node server/relay.js",
+    "start:auth-only": "node server/auth-server.js",
+    "check": "node --check server/relay.js && node --check server/auth-server.js && node --check server/gateway.js && node scripts/self-check.mjs"
   }
 }

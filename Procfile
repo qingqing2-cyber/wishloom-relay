@@ -1,1 +1,1 @@
-web: node server/relay.js
+web: node server/gateway.js
