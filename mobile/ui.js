@@ -67,7 +67,7 @@ export function icon(name) {
 // ────────────────────────────────────────────── toast
 
 let toastBox = null
-export function toast(msg, kind = '') {
+export function toast(msg, kind = '', ms = 0) {
   if (!toastBox) {
     toastBox = document.getElementById('toasts')
     if (!toastBox) {
@@ -77,10 +77,11 @@ export function toast(msg, kind = '') {
   }
   const el = h('div', { class: `toast ${kind || ''}`, text: String(msg || '') })
   toastBox.appendChild(el)
+  const life = Number(ms) > 0 ? Number(ms) : kind === 'error' ? 3600 : 2400
   setTimeout(() => {
     el.classList.add('out')
     setTimeout(() => el.remove(), 260)
-  }, kind === 'error' ? 3600 : 2400)
+  }, life)
 }
 
 // ────────────────────────────────────────────── bottom sheet / modal

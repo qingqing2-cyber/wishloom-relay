@@ -30,6 +30,7 @@ export function createChat(ctx) {
   let todo = []
   let team = null
   let modelCatalog = null // remote:models 的结果：{ active, providers:[{id,label,model,models}] }
+  let modelErr = '' // 读模型清单失败的原因（电脑端没重启时最常出现）
   /** 专家团队卡展开状态：默认收起（和电脑端一致），点标题栏切换并记住 */
   const TEAM_OPEN_KEY = 'xyt.mobile.teamOpen'
   let teamOpen = (() => {
@@ -75,14 +76,20 @@ export function createChat(ctx) {
         rpc('flow:agentState', id),
         rpc('cap:call', 'tool-todo', 'read', id).catch(() => null),
         rpc('expert:team', id).catch(() => null),
-        rpc('remote:models').catch(() => null),
+        rpc('remote:models').then((r) => ({ ok: true, r })).catch((e) => ({ ok: false, e })),
       ])
       if (seq !== loadSeq || disposed) return
       if (id !== pid()) return
       state = st
       todo = Array.isArray(td) ? td : Array.isArray(td?.todo) ? td.todo : []
       team = tm && typeof tm === 'object' ? tm : null
-      modelCatalog = mc && typeof mc === 'object' ? mc : null
+      if (mc && mc.ok) {
+        modelCatalog = mc.r && typeof mc.r === 'object' ? mc.r : null
+        modelErr = ''
+      } else {
+        modelCatalog = null
+        modelErr = mc?.e?.message || '读不到模型清单'
+      }
       if (!isBusy()) {
         live.status = state.pending ? 'wait' : 'idle'
         if (!state.pending) live.text = ''
@@ -464,6 +471,13 @@ export function createChat(ctx) {
     return sel
   }
 
+  /** 模型名太长（token/deepseek/deepseek-v4.1-flash-1214-free）：手机上只显示末段，全名放 title。 */
+  function shortModelName(id) {
+    const s = String(id || '')
+    const parts = s.split('/').filter(Boolean)
+    return parts.length > 1 ? parts[parts.length - 1] : s
+  }
+
   /** 模型下拉：按通道分组，选完写回电脑配置（只改 llm.active / model）。 */
   function modelSelect() {
     const sel = h('select', { class: 'model-sel', 'aria-label': '选择模型' })
@@ -477,10 +491,17 @@ export function createChat(ctx) {
     for (const p of providers) {
       const pid = String(p?.id || '')
       const og = h('optgroup', { label: String(p?.label || pid) })
-      const list = Array.isArray(p?.models) ? p.models : p?.model ? [p.model] : []
+      const list = (Array.isArray(p?.models) ? p.models : p?.model ? [p.model] : []).map(String)
+      // 同一通道里末段重名（不同前缀但同名模型）时退成末两段，避免两个一样的选项
+      const dup = new Map()
       for (const m of list) {
-        const id = String(m)
-        og.appendChild(h('option', { value: `${pid}\u0000${id}` }, id === p.model ? `${id} · 当前` : id))
+        const s = shortModelName(m)
+        dup.set(s, (dup.get(s) || 0) + 1)
+      }
+      for (const m of list) {
+        const s = shortModelName(m)
+        const txt = dup.get(s) > 1 ? m.split('/').filter(Boolean).slice(-2).join('/') : s
+        og.appendChild(h('option', { value: `${pid}\u0000${m}`, title: m }, m === p.model ? `${txt} · 当前` : txt))
       }
       if (og.childNodes.length) sel.appendChild(og)
     }
@@ -494,6 +515,12 @@ export function createChat(ctx) {
     })
     els.modelSel = sel
     return sel
+  }
+
+  /** 读不到模型清单时点标签：把真实原因说清楚，别让用户以为按钮坏了。 */
+  function showModelHelp() {
+    if (!modelErr) return U.toast('正在读取模型清单…')
+    U.toast(`换不了模型：${modelErr}`, 'warn', 5200)
   }
 
   async function setModel(providerId, modelId) {
@@ -522,7 +549,9 @@ export function createChat(ctx) {
       h('span', { class: `dot ${dotCls}` }),
       h('span', { class: 'chat-status-text', 'data-role': 'status' }, statusText()),
       h('span', { class: 'spacer' }),
-      modelCatalog ? modelSelect() : h('span', { class: 'chat-model', text: state?.modelLabel || '' }),
+      modelCatalog
+        ? modelSelect()
+        : h('button', { class: `chat-model as-btn${modelErr ? ' warn' : ''}`, type: 'button', onclick: showModelHelp }, state?.modelLabel || '模型'),
     )
     els.head.appendChild(row1)
     const row2 = h('div', { class: 'chat-ctl-row' })

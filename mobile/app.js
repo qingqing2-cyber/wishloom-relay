@@ -21,6 +21,7 @@ import {
   ApiError,
 } from './api.js'
 import * as U from './ui.js'
+import { openScanner, cameraAvailable } from './scan.js'
 import { createChat } from './chat.js'
 import { createNovel } from './novel.js'
 import { createDrama } from './drama.js'
@@ -75,6 +76,44 @@ function projectOf(id) {
 
 // ────────────────────────────────────────────── 配对页
 
+/**
+ * 解析二维码里的配对信息。电脑端可能生成三种内容：
+ *   https://relay.example.com/#pair=CODE&host=HOSTID   云中继（外网也能配）
+ *   http://192.168.1.10:10590/#pair=CODE               局域网
+ *   wishloom:pair:CODE                                 没有可用地址时的兜底
+ * 也接受纯配对码（手输、或者别的 App 复制来的）。
+ * @returns {{ code: string, hostId: string, base: string }}
+ */
+export function parsePairPayload(text) {
+  const s = String(text || '').trim()
+  const out = { code: '', hostId: '', base: '' }
+  if (!s) return out
+  const at = s.indexOf('#pair=')
+  if (at >= 0) {
+    const raw = s.slice(at + '#pair='.length)
+    const q = new URLSearchParams(raw)
+    out.code = String(q.get('pair') || raw.split('&')[0] || '').trim()
+    out.hostId = String(q.get('host') || '').trim()
+    out.base = s.slice(0, at).replace(/\/+$/, '')
+  } else if (/^wishloom:pair:/i.test(s)) {
+    out.code = s.replace(/^wishloom:pair:/i, '').trim()
+  } else if (/^[A-Za-z0-9]{4,12}(-[A-Za-z0-9]{4,12})?$/.test(s)) {
+    out.code = s
+  }
+  return out
+}
+
+/** 是不是装在手机里的 App（Capacitor 壳）：壳里不能靠跳转换源，得就地配对。 */
+export function isNativeApp() {
+  try {
+    if (globalThis.Capacitor?.isNativePlatform?.()) return true
+  } catch {
+    /* 忽略 */
+  }
+  if (location.protocol === 'capacitor:') return true
+  return /(^|[\s;])wv([\s;)]|$)/.test(navigator.userAgent || '')
+}
+
 function showPair(reason = '') {
   const wasReady = S.ready
   S.ready = false
@@ -105,15 +144,12 @@ function showPair(reason = '') {
   pv.hidden = false
   U.clear(pv)
   const ta = new URLSearchParams(location.search).get('pair') || ''
-  let codeFromHash = ''
-  let hostFromHash = ''
-  const m = /^#pair=(.+)$/.exec(location.hash || '')
-  if (m) {
-    // 两种二维码：#pair=CODE（局域网）或 #pair=CODE&host=HOSTID（云中继）
-    const q = new URLSearchParams(m[1])
-    codeFromHash = q.get('pair') || m[1].split('&')[0] || ''
-    hostFromHash = q.get('host') || ''
-  }
+  // 从二维码链接打开（#pair=…）时先解析：扫码进来一般会带着中继地址 / host
+  const fromHash = /^#pair=/.test(location.hash || '') ? parsePairPayload(location.href) : { code: '', hostId: '', base: '' }
+  const codeFromHash = fromHash.code
+  // 扫码/链接带来的中继信息：配对时优先用它（App 里必须用，因为 origin 是壳自己的）
+  let scanHost = fromHash.hostId
+  let scanBase = fromHash.base || (fromHash.hostId ? location.origin : '')
   const codeInput = U.h('input', { class: 'inp code-inp', type: 'text', placeholder: '配对码，比如 AB3D-9K7M', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false' })
   codeInput.value = codeFromHash || ta
   // 装在手机里的 App（Capacitor）不是从电脑/中继页面打开的：要填电脑地址（网页扫码打开可留空）
@@ -130,13 +166,13 @@ function showPair(reason = '') {
     pairBusy = true
     btn.disabled = true
     msg.className = 'hint'
-    msg.textContent = hostFromHash ? '正在经云中继配对…' : '正在配对…'
+    msg.textContent = scanHost ? '正在经云中继配对…' : '正在配对…'
     try {
       await claimPairing({
         code,
         name: deviceLabel(),
-        hostId: hostFromHash,
-        base: hostFromHash ? location.origin : baseInput.value.trim(),
+        hostId: scanHost,
+        base: scanHost ? scanBase || location.origin : baseInput.value.trim(),
       })
       msg.textContent = '配对成功'
       try {
@@ -155,6 +191,49 @@ function showPair(reason = '') {
     }
   }
   const btn = U.h('button', { class: 'btn primary wide', type: 'button', onclick: doPair }, '配对连接电脑')
+
+  /** 扫到内容后：能就地配就地配；网页跨源扫到别的地址就跳过去（跨站 fetch 会被 CORS 拦）。 */
+  const handleScanText = async (raw) => {
+    const p = parsePairPayload(raw)
+    if (!p.code) {
+      msg.className = 'hint err'
+      msg.textContent = '这个二维码不是许愿台的配对码，回电脑上重新生成一个'
+      return
+    }
+    const sameOrigin = !p.base || p.base === location.origin
+    if (p.base && !sameOrigin && !p.hostId && !isNativeApp()) {
+      location.href = `${p.base}/#pair=${encodeURIComponent(p.code)}`
+      return
+    }
+    codeInput.value = p.code
+    if (p.base && !p.hostId) baseInput.value = p.base
+    scanHost = p.hostId
+    scanBase = p.base || scanBase
+    msg.className = 'hint'
+    msg.textContent = '扫到了，正在配对…'
+    await doPair()
+  }
+
+  const scanBtn = U.h('button', {
+    class: 'btn scan-btn wide',
+    type: 'button',
+    onclick: async () => {
+      msg.textContent = ''
+      msg.className = 'hint'
+      if (!cameraAvailable()) {
+        msg.className = 'hint err'
+        msg.textContent = '这个地址不是 HTTPS，浏览器不让网页开摄像头。用手机「相机」直接扫电脑上的二维码，或手动填配对码。'
+        return
+      }
+      try {
+        await openScanner({ onText: (t) => void handleScanText(t).catch(() => {}) })
+      } catch (e) {
+        msg.className = 'hint err'
+        msg.textContent = e?.message || '打不开摄像头'
+      }
+    },
+  }, '扫二维码配对')
+
   codeInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doPair()
   })
@@ -162,7 +241,9 @@ function showPair(reason = '') {
     U.h('div', { class: 'pair-card' },
       U.h('div', { class: 'pair-logo' }, U.h('img', { src: '/logo/mark-52.png', srcset: '/logo/mark-104.png 2x', width: '56', height: '56', alt: '', 'aria-hidden': 'true', draggable: 'false' })),
       U.h('div', { class: 'pair-title' }, '许愿台 · 手机端'),
-      U.h('div', { class: 'hint' }, '在电脑上打开「设置 → 手机连接」，点「生成配对码」，用手机扫二维码（或把下面的配对码填进来）。'),
+      U.h('div', { class: 'hint' }, '在电脑上打开「设置 → 手机连接」，点「生成配对码」，然后扫那张二维码 —— 不用手打码。'),
+      scanBtn,
+      U.h('div', { class: 'pair-or' }, U.h('span', {}, '或手动填配对码')),
       codeInput,
       baseInput,
       btn,
