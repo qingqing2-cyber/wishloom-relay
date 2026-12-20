@@ -120,6 +120,12 @@ export function createChat(ctx) {
     if (ev.projectId && pid() && String(ev.projectId) !== pid()) return
     if (!pid()) return
     const t = String(ev.type || '')
+    if (t === 'user-message') {
+      // 别处（电脑 / 另一台手机）发的消息：刷一下历史把它画出来。
+      // 自己发的那条已经在 doSend 里乐观画过，重画按 history 来，不会重复。
+      softRefresh(120)
+      return
+    }
     if (t === 'thinking') {
       const cap = Number(ev.maxSteps)
       const text = ev.routeRetry ? String(ev.text || '正在切换路由组候选') : Number.isFinite(cap) && cap > 0 ? `正在思考（第 ${ev.step}/${cap} 步）` : `正在思考（第 ${ev.step || ''} 步）`
@@ -478,43 +484,117 @@ export function createChat(ctx) {
     return parts.length > 1 ? parts[parts.length - 1] : s
   }
 
-  /** 模型下拉：按通道分组，选完写回电脑配置（只改 llm.active / model）。 */
-  function modelSelect() {
-    const sel = h('select', { class: 'model-sel', 'aria-label': '选择模型' })
+  /** 当前模型显示名（末段）；取不到就退回主进程给的 modelLabel。 */
+  function currentModelText() {
     const providers = Array.isArray(modelCatalog?.providers) ? modelCatalog.providers : []
-    if (!providers.length) {
-      sel.appendChild(h('option', { value: '' }, state?.modelLabel || '当前模型'))
-      sel.disabled = true
-      return sel
-    }
-    const active = String(modelCatalog?.active || state?.providerId || '')
-    for (const p of providers) {
-      const pid = String(p?.id || '')
-      const og = h('optgroup', { label: String(p?.label || pid) })
-      const list = (Array.isArray(p?.models) ? p.models : p?.model ? [p.model] : []).map(String)
-      // 同一通道里末段重名（不同前缀但同名模型）时退成末两段，避免两个一样的选项
-      const dup = new Map()
-      for (const m of list) {
-        const s = shortModelName(m)
-        dup.set(s, (dup.get(s) || 0) + 1)
-      }
-      for (const m of list) {
-        const s = shortModelName(m)
-        const txt = dup.get(s) > 1 ? m.split('/').filter(Boolean).slice(-2).join('/') : s
-        og.appendChild(h('option', { value: `${pid}\u0000${m}`, title: m }, m === p.model ? `${txt} · 当前` : txt))
-      }
-      if (og.childNodes.length) sel.appendChild(og)
-    }
-    const curP = providers.find((p) => String(p?.id) === active) || providers[0]
-    const val = `${String(curP?.id || '')}\u0000${String(curP?.model || '')}`
-    if ([...sel.options].some((o) => o.value === val)) sel.value = val
-    sel.addEventListener('change', () => {
-      const [pid, mid] = String(sel.value).split('\u0000')
-      if (!pid || !mid) return
-      setModel(pid, mid)
+    const activeId = String(modelCatalog?.active || state?.providerId || '')
+    const p = providers.find((x) => String(x?.id) === activeId)
+    const m = String(p?.model || '')
+    return m ? shortModelName(m) : state?.modelLabel || '模型'
+  }
+
+  /** 某个通道里模型名怎么显示：默认末段；同通道里末段重名就退成末两段。 */
+  function modelLabelIn(p, id) {
+    const all = (Array.isArray(p?.models) ? p.models : []).map(String)
+    const s = shortModelName(id)
+    const same = all.filter((x) => shortModelName(x) === s).length
+    return same > 1 ? String(id).split('/').filter(Boolean).slice(-2).join('/') : s
+  }
+
+  /**
+   * 选模型弹层（2026-12-20 晚改）：原生 <select> 在手机上是一长串单选圆点，
+   * 几十个模型根本没法翻；改成带搜索框的分组列表 —— 点通道名展开/收起，点模型直接切。
+   */
+  function openModelPicker() {
+    const providers = Array.isArray(modelCatalog?.providers) ? modelCatalog.providers : []
+    if (!providers.length) return showModelHelp()
+    const activeId = String(modelCatalog?.active || state?.providerId || '')
+    const activeP = providers.find((p) => String(p?.id) === activeId)
+    const curModel = String(activeP?.model || '')
+    // 当前通道排最前，其余按原顺序
+    const sorted = [...providers].sort((a, b) => (String(a?.id) === activeId ? -1 : String(b?.id) === activeId ? 1 : 0))
+    const opened = new Set([activeId])
+    const search = h('input', {
+      class: 'mp-search',
+      type: 'search',
+      placeholder: '搜模型名 / 通道…',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      enterkeyhint: 'search',
     })
-    els.modelSel = sel
-    return sel
+    const list = h('div', { class: 'mp-list' })
+    const sheet = U.openSheet({ title: '切换模型', content: h('div', { class: 'mp-wrap' }, search, list) })
+
+    const item = (p, m, showProvider) => {
+      const on = String(p?.id) === activeId && m === curModel
+      const sub = showProvider ? `${String(p?.label || p?.id)} · ${m}` : m
+      return h('button', {
+        class: `mp-item${on ? ' on' : ''}`,
+        type: 'button',
+        onclick: () => {
+          sheet.close()
+          if (on) return
+          setModel(String(p?.id || ''), m)
+        },
+      },
+        h('span', { class: 'mp-item-main' },
+          h('span', { class: 'mp-item-name', text: modelLabelIn(p, m) }),
+          h('span', { class: 'mp-item-sub', text: sub }),
+        ),
+        on ? h('span', { class: 'mp-check', text: '✓' }) : null,
+      )
+    }
+
+    const paint = () => {
+      const q = search.value.trim().toLowerCase()
+      U.clear(list)
+      if (q) {
+        // 搜索时平铺所有命中项，不折叠 —— 找的就是它
+        let n = 0
+        for (const p of sorted) {
+          const pl = String(p?.label || p?.id || '').toLowerCase()
+          const pid = String(p?.id || '').toLowerCase()
+          const hits = (Array.isArray(p?.models) ? p.models : []).map(String).filter((m) => {
+            const ml = m.toLowerCase()
+            return ml.includes(q) || pl.includes(q) || pid.includes(q)
+          })
+          for (const m of hits) {
+            if (n >= 120) break
+            n++
+            list.appendChild(item(p, m, true))
+          }
+        }
+        if (!n) list.appendChild(h('div', { class: 'mp-empty', text: `没有匹配「${search.value.trim()}」的模型` }))
+        return
+      }
+      for (const p of sorted) {
+        const pid = String(p?.id || '')
+        const isCur = pid === activeId
+        const models = (Array.isArray(p?.models) ? p.models : p?.model ? [p.model] : []).map(String)
+        const open = opened.has(pid)
+        list.appendChild(h('button', {
+          class: `mp-group-head${isCur ? ' cur' : ''}`,
+          type: 'button',
+          'aria-expanded': open ? 'true' : 'false',
+          onclick: () => {
+            if (opened.has(pid)) opened.delete(pid)
+            else opened.add(pid)
+            paint()
+          },
+        },
+          h('span', { class: 'mp-caret', text: open ? '▾' : '▸' }),
+          h('span', { class: 'mp-group-name', text: String(p?.label || pid) }),
+          isCur ? h('span', { class: 'mp-cur-tag', text: '当前' }) : null,
+          h('span', { class: 'mp-count', text: `${models.length}` }),
+        ))
+        if (!open) continue
+        if (!models.length) list.appendChild(h('div', { class: 'mp-empty small', text: '这个通道还没配模型' }))
+        for (const m of models) list.appendChild(item(p, m, false))
+      }
+    }
+
+    search.addEventListener('input', paint)
+    paint()
   }
 
   /** 读不到模型清单时点标签：把真实原因说清楚，别让用户以为按钮坏了。 */
@@ -549,8 +629,8 @@ export function createChat(ctx) {
       h('span', { class: `dot ${dotCls}` }),
       h('span', { class: 'chat-status-text', 'data-role': 'status' }, statusText()),
       h('span', { class: 'spacer' }),
-      modelCatalog
-        ? modelSelect()
+      modelCatalog && Array.isArray(modelCatalog.providers) && modelCatalog.providers.length
+        ? h('button', { class: 'chat-model as-btn pick', type: 'button', 'aria-label': '切换模型', onclick: openModelPicker }, `${currentModelText()} ▾`)
         : h('button', { class: `chat-model as-btn${modelErr ? ' warn' : ''}`, type: 'button', onclick: showModelHelp }, state?.modelLabel || '模型'),
     )
     els.head.appendChild(row1)

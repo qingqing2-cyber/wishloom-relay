@@ -601,3 +601,44 @@ img, video, audio { max-width: 100%; }
   color: #fff; border-color: rgba(255, 255, 255, .45); background: rgba(255, 255, 255, .12);
 }
 body.scanning { overflow: hidden; }
+
+/* ══════════════════════════════════════════════════════════
+   选模型弹层（2026-12-20 晚）：原生 select 在手机上一长串单选圆点太丑，
+   改成带搜索框的分组列表 —— 点通道展开/收起，点模型直接切
+   ══════════════════════════════════════════════════════════ */
+.mp-wrap { display: flex; flex-direction: column; gap: 10px; }
+.mp-search {
+  width: 100%; height: 40px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--bg); color: var(--fg);
+  font-size: 16px; font-family: inherit; -webkit-appearance: none; appearance: none;
+}
+.mp-search::placeholder { color: var(--fg-3); }
+.mp-list { display: flex; flex-direction: column; gap: 2px; }
+.mp-group-head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 9px 8px; margin-top: 6px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--fg-2); font-family: inherit; font-size: 13px; text-align: left;
+}
+.mp-group-head.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.mp-caret { width: 12px; font-size: 11px; opacity: .7; flex: none; }
+.mp-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-count { font-size: 11px; color: var(--fg-3); flex: none; }
+.mp-cur-tag {
+  font-size: 10px; padding: 1px 6px; border-radius: 999px;
+  background: var(--accent); color: #fff; flex: none;
+}
+.mp-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--fg); font-family: inherit; text-align: left;
+}
+.mp-item:active { background: var(--card-2); }
+.mp-item.on { background: var(--card-2); }
+.mp-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mp-item-name { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-item-sub { font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-check { color: var(--accent); font-size: 15px; font-weight: 700; flex: none; }
+.mp-empty { padding: 18px 4px; text-align: center; color: var(--fg-3); font-size: 13px; }
+.mp-empty.small { padding: 8px; font-size: 12px; }
+/* 顶部模型按钮：看起来就是能点的 */
+.chat-model.as-btn.pick { color: var(--fg); border-color: var(--line-2); background: var(--card); }
